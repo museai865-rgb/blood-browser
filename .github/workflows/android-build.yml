@@ -1,0 +1,49 @@
+name: Android Build (unofficial port)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Memory for the compiler
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google /usr/lib/jvm /usr/local/julia* /opt/az /usr/local/aws-cli 2>/dev/null || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          packaging/ci/provision-compiler-memory.sh
+      - name: Tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld binutils >/dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$ANDROID_SDK_ROOT/ndk/$(ls $ANDROID_SDK_ROOT/ndk 2>/dev/null | sort -V | tail -1)}" >> "$GITHUB_ENV"
+      - name: Blood toolchain
+        shell: bash
+        run: |
+          ./install.sh toolchain
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood --version
+          blood pkg fetch
+      - name: Build for Android ARM64
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          mkdir -p out
+          set -o pipefail
+          time blood build app.main --target android-arm64 --emit cdylib -o out/libbloodbrowser.so 2>&1 | tee out/build.log
+          file out/libbloodbrowser.so || true
+          ls -lh out/
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blood-browser-android-arm64
+          path: out/
+          if-no-files-found: warn
