@@ -6,7 +6,10 @@ permissions:
 jobs:
   build-android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
+    env:
+      BLOOD_JOBS: "2"
+      BLOOD_QUERY_V2_COLD: "0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,6 +20,14 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google /usr/lib/jvm /usr/local/julia* /opt/az /usr/local/aws-cli 2>/dev/null || true
           sudo docker image prune -af >/dev/null 2>&1 || true
           packaging/ci/provision-compiler-memory.sh
+          if [ "$(df -Pk / | awk 'NR==2 {print $4}')" -gt 20971520 ]; then
+            sudo fallocate -l 16G /swapfile-extra || sudo dd if=/dev/zero of=/swapfile-extra bs=1M count=16384 status=none
+            sudo chmod 600 /swapfile-extra
+            sudo mkswap /swapfile-extra >/dev/null
+            sudo swapon /swapfile-extra
+          fi
+          sudo sysctl vm.swappiness=80 || true
+          free -h; df -h /
       - name: Tools
         shell: bash
         run: |
@@ -30,14 +41,17 @@ jobs:
           export PATH="$HOME/.blood/bin:$PATH"
           blood --version
           blood pkg fetch
-      - name: Build for Android ARM64
+      - name: Build for Android ARM64 light
         shell: bash
-        timeout-minutes: 60
+        timeout-minutes: 150
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
           mkdir -p out
+          ( while true; do echo "heartbeat $(date -u +%H:%M:%S)"; free -m | head -2; sleep 60; done ) &
+          HEARTBEAT=$!
           set -o pipefail
-          time blood build app.main --target android-arm64 --emit cdylib -o out/libbloodbrowser.so 2>&1 | tee out/build.log
+          time nice -n 5 blood build app.main --dev --opt 0 --lto off --target android-arm64 --emit cdylib -o out/libbloodbrowser.so 2>&1 | tee out/build.log
+          kill $HEARTBEAT || true
           file out/libbloodbrowser.so || true
           ls -lh out/
       - name: Upload artifact
